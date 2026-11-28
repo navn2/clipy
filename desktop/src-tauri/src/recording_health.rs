@@ -495,6 +495,9 @@ mod tests {
             "system_memory_total_mb",
             "system_memory_available_mb",
             "cpu_percent",
+            // Every desktop event on Windows: nsis, msi or portable
+            // (`telemetry::installer_kind`). Absent elsewhere.
+            "installer",
         ];
         let props = properties(sample().into_event("rec-1"));
         for key in props.as_object().unwrap().keys() {

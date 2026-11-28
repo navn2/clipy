@@ -1729,12 +1729,17 @@ mod tests {
         history.record("kept".into(), None);
         let reloaded = ClipboardHistory::load(Some(path), true);
         assert_eq!(texts(&reloaded.snapshot()), ["kept"]);
-        // A failed write leaves the entries in place.
+        // A failed write leaves the entries in place. Two entries, so the
+        // removal has a list to write: removing the only one deletes the
+        // file instead, and deleting under a missing folder is an error on
+        // macOS but "already gone" on Windows.
         let blocked = ClipboardHistory::load(Some(dir.path().join("missing").join("x").join(FILE_NAME)), true);
-        blocked.entries.lock().push(ClipEntry { id: 1, text: "kept".into(), image: None, favorite: false, copied_at: 0 });
+        for (id, text) in [(1, "kept"), (2, "also kept")] {
+            blocked.entries.lock().push(ClipEntry { id, text: text.into(), image: None, favorite: false, copied_at: 0 });
+        }
         std::fs::write(dir.path().join("missing"), b"not a directory").unwrap();
         assert!(blocked.remove(1).is_err());
-        assert_eq!(texts(&blocked.snapshot()), ["kept"]);
+        assert_eq!(texts(&blocked.snapshot()), ["kept", "also kept"]);
         reloaded.clear().unwrap();
         assert!(reloaded.snapshot().is_empty());
         // Cleared means the file is gone, not an empty list left on disk.

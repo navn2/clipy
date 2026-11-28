@@ -111,7 +111,7 @@ jobs:
         run: node --test scripts/desktop-packaging.test.mjs scripts/speech-permissions.test.mjs
 
   desktop-windows:
-    name: Clipy Local (Windows compile)
+    name: Clipy Local (Windows)
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -138,9 +138,15 @@ jobs:
           toolchain: stable
           targets: x86_64-pc-windows-msvc
 
+      # The three local crates are workspaces of their own, so each keeps its
+      # own target folder; caching them too keeps the job well inside 60 min.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          workspaces: desktop/src-tauri -> target
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/src-tauri/crates/clipy-local-edition -> target
+            desktop/src-tauri/crates/clipy-local-moments -> target
+            desktop/src-tauri/crates/clipy-local-stt -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # gyan.dev's shared FFmpeg 7 build: libx264, AAC and the headers
@@ -188,3 +194,33 @@ jobs:
       - name: Cargo check
         working-directory: desktop/src-tauri
         run: cargo check --locked
+
+      # The test binary links sherpa-onnx-c-api.dll, which loads
+      # onnxruntime.dll. The FFmpeg DLLs are already on PATH from the download
+      # step; without these two as well, the binary dies at load time
+      # (0xc0000135) before a single test runs.
+      - name: Put the sherpa-onnx DLLs on PATH
+        working-directory: desktop/src-tauri
+        run: |
+          foreach ($dll in "onnxruntime.dll", "sherpa-onnx-c-api.dll") {
+            Get-ChildItem (Join-Path "sherpa-bin" $dll) | Out-Null
+          }
+          (Resolve-Path "sherpa-bin").Path | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Rust tests
+        working-directory: desktop/src-tauri
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test --locked --lib
+
+      # The same three crates the macOS job tests. clipy-local-stt runs without
+      # its on-device engine there; the Windows app links the engine as shared
+      # DLLs, so the default `static` build is not used here either.
+      - name: Local crates
+        working-directory: desktop/src-tauri/crates
+        env:
+          RUST_BACKTRACE: "1"
+        run: |
+          Push-Location clipy-local-edition; cargo test --locked; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Pop-Location
+          Push-Location clipy-local-moments; cargo test --locked; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Pop-Location
+          Push-Location clipy-local-stt; cargo test --locked --no-default-features; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Pop-Location
