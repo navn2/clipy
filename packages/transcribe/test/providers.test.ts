@@ -1468,6 +1468,29 @@ describe("upload progress", () => {
     expect(input.progress.at(-1)).toBe(1);
   });
 
+  // A 429 or 503 is retried once, and the retry uploads the audio again from
+  // the first byte. Progress must not fall back to the start of the upload.
+  it.each([
+    ["deepgram", transcribeDeepgram, { results: { utterances: [{ start: 0, end: 1, transcript: "Hi." }] } }],
+    ["elevenlabs", transcribeElevenLabs, { text: "Hi.", words: [{ text: "Hi.", start: 0, end: 1, type: "word" }] }],
+  ] as const)("never goes down for %s when a rate-limited upload is sent again", async (_name, transcribeWith, answer) => {
+    const input = await audioInput(16);
+    let attempts = 0;
+    server = await fakeServer((_req, res) => {
+      if (++attempts === 1) {
+        res.setHeader("retry-after", "0");
+        return json(res, {}, 429);
+      }
+      json(res, answer);
+    });
+    await transcribeWith(input, { apiKey: KEY, baseUrl: server.url });
+    expect(attempts).toBe(2);
+    for (let i = 1; i < input.progress.length; i++) {
+      expect(input.progress[i], `progress ${input.progress.join(", ")}`).toBeGreaterThanOrEqual(input.progress[i - 1]);
+    }
+    expect(input.progress.at(-1)).toBe(1);
+  });
+
   it("forwards byte progress from request() across slices", async () => {
     const body = new Uint8Array(256 * 1024).fill(7);
     const seen: Array<{ sent: number; total: number }> = [];
